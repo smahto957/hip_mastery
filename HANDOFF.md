@@ -1,49 +1,43 @@
-# Handoff — HIP Mastery session (as of 2026-12-09)
+# Handoff — HIP Mastery session (as of 2026-12-11)
 
 Read this first, then `PLAN.md` for the full curriculum/checklist.
 
 ## Progress
 - **Phases 1-5: done.** Fully annotated inline in `PLAN.md`, unchanged.
-- **Phases 6-10: written into `PLAN.md` this past session** (new curriculum, not yet started except Phase 6 below). Mined from `../MLSE.LIB.Git.Training-master` (numbered training modules) and `../mergesort` (capstone reference). Covers atomics/occupancy, FP precision + cross-lane intrinsics, hipRTC + debugging practice, advanced multi-tile MFMA, and a capstone GPU merge sort.
-- **Phase 6 (Atomics & Occupancy): in progress.**
-  - Scaffolded `/home/AMD/smahto/hip_mastery/histo_bench.cpp` — contains the reference `FauxHisto` (racy `++`) / `SimpleHisto` (`atomicAdd`) kernels verbatim from the training repo, plus TODOs for the user to write themselves: a race demo, a timed bin-count-sweep benchmark (decoupled block size from `binCount`, unlike the original's `<<<arraySize/binCount, binCount>>>` coupling — flagged to user, no objection raised yet), and an optional host-reference correctness check.
-  - User chose to **read first**: pointed to `amd-rocm-optimization-guide/docs/patterns/examples/histogram.rst` (confirmed real, complete 365-line tutorial — naive global atomics → LDS/shared-memory atomics → private-per-block-slice to eliminate global atomics entirely) for the atomics half, and the existing `PLAN.md` Phase 6 link (ROCm Occupancy API docs) for the occupancy half. User has **not yet written any code** in `histo_bench.cpp` — next session should pick up there.
+- **Phase 6 (Atomics & Occupancy): atomics done, occupancy done (ex1 + ex2), ex3 not started — start here next session.**
+  - **Atomics (`histo_bench.cpp`): done and reviewed.** Unchanged from prior handoff — see `PLAN.md` line 124 for the full summary (race demo, binCount sweep, two bugs found/fixed).
+  - **`ex1_latency` (`latency_bench.cpp`): done and reviewed, checkbox marked in `PLAN.md`.** blockSize sweep and ldsBytes sweep both came out flat (~1.4us/launch) — confirmed via a throwaway oversubscribed-grid test that this is the *correct* result, not a bug: an empty-body kernel finishes instantly regardless of concurrent block residency, so an LDS-driven occupancy effect can't show up in a *timing* measurement of a zero-work kernel. That's why `ex2`/`ex3` exist as separate exercises — they're the right tools for actually observing occupancy effects.
+  - **`ex2_occupancy` (`occupancy_bench.cpp`): done and reviewed, checkbox marked in `PLAN.md` with full findings.** Covers: `vecAdd` correctness check; `hipOccupancyMaxActiveBlocksPerMultiprocessor` swept over blockSize and over ldsBytes (LDS sweep *does* show the occupancy drop that `ex1`'s timing sweep couldn't); `hipOccupancyMaxPotentialBlockSize`; a deliberate `maxThreadsPerBlock+1` launch (`hipErrorInvalidConfiguration`, no abort); a `__launch_bounds__(256,4)` variant (`vecAddBounded`) launched at 2x its bound (fails every time, but the *error type* — sync `hipErrorInvalidConfiguration` vs async `hipErrorLaunchFailure`/"unspecified launch failure" — is order-dependent across runs, interesting but not fully root-caused); and a `-Rpass-analysis=kernel-resource-usage` cross-check against the API numbers (they agree once you convert units — compiler's `Occupancy [waves/SIMD]: 8` for `vecAdd` matches the API's frac=1.0 results, both reflecting the same hardware per-SIMD ceiling since `vecAdd`'s register footprint is tiny; the one non-1.0 blockSize=32 case is wavefront-packing, not a register limit — a 32-thread block still burns a full 64-lane wavefront slot half-idle).
+  - **Still open in Phase 6: `ex3_vadd` (PLAN.md line 127) — not started, start here next session.** Goal: inflate LDS usage in a vecAdd kernel to deliberately drop occupancy, then measure the resulting perf *curve* (actual throughput, not just the occupancy-query numbers `ex2` already got) — this is the piece that ties back to Phase 2/3's `reduction.cpp`/`transpose.cpp` (which used LDS but never varied its footprint to probe this tradeoff). Natural next scaffold: a `vecAdd`-like kernel that takes a static or dynamic `__shared__` array sized by a runtime/template parameter (touch it trivially, e.g. one write, so it's not optimized away), sweep LDS size the same way `ex2`'s sweep did, and this time **time** the kernel (real work, large N) instead of just querying occupancy — expect throughput to start dropping once LDS-per-block forces `numBlocks` (from `ex2`'s own sweep: 8→8→4→2→1 at 0/4096/16384/32768/65536 bytes) below whatever's needed to saturate the GPU/hide memory latency.
 
-## Side task: publish `hip_mastery` as a public GitHub repo — in progress, not yet pushed
-User wants a public repo for **this folder only** (not `../mergesort` or `../MLSE.LIB.Git.Training-master` — those aren't the user's own authored work). Pattern confirmed normal at AMD via an example personal account (`deeksha-amd`, public repos of own projects/forks).
-
-**Decisions already made (don't re-ask):**
-- GitHub account: **`smahto-amd`**, repo name: **`hip_mastery`**, visibility: **public**.
-- Scrub internal-infrastructure mentions before pushing: **done** — `PLAN.md` redacted in 3 places (internal SLURM cluster node name → "internal GPU cluster node", internal cluster module path → "a full ROCm 7.2 install from a cluster-wide module path", and the MI400-specific 320 KB SMEM figure sourced secondhand from a colleague's README → generalized to "the per-target SMEM-budget branch for different hardware generations"). Verify with `grep -n "ctr-rack33\|cluster/apps\|MI400" PLAN.md` — should return nothing sensitive.
-- Exclude from git entirely (not redact, just don't track): `.rocprofv3/` (empty profiler dir) and `ctr2-alola-login-03.adc.amd.com/` (named after an internal AMD hostname, contains rocprofv3 `.db` result files — internal infra naming, shouldn't be public).
-
-**Remaining steps (do these next, in order):**
-1. Write `.gitignore` in `/home/AMD/smahto/hip_mastery/` excluding:
-   - compiled binaries by name: `a.out`, `device_query`, `mfma_basic`, `reduction`, `rocblas_gemm_bench`, `rocblas_gemm_bench_sweep`, `streams`, `streams_graph`, `transpose`, `vec_add`, `vec_Add_asm` (and `histo_bench` once built)
-   - `*.o`, `*.o.0.*` (fat-binary offload bundle artifacts from the Phase 3 disassembly work)
-   - `.rocprofv3/`, `ctr2-alola-login-03.adc.amd.com/`, `*.db`
-2. `git init` in `/home/AMD/smahto/hip_mastery` (currently not a git repo).
-3. `git add` the `.gitignore` plus all `.cpp`/`.md` source files (`PLAN.md`, `HANDOFF.md`, `histo_bench.cpp`, `vec_add.cpp`, `reduction.cpp`, `transpose.cpp`, `streams.cpp`, `streams_graph.cpp`, `mfma_basic.cpp`, `rocblas_gemm_bench.cpp`, `rocblas_gemm_bench_sweep.cpp`, `rocblas_gemm_bench_sweep.cpp`, `device_query.cpp`) — do **not** `git add -A` blindly, confirm via `git status` that no binary/hostname-dir artifacts slipped in.
-4. Commit.
-5. **User must run `gh auth login` themselves** (interactive browser device-code flow — not something I can do). Suggest they type `! gh auth login` in the session.
-6. Once authenticated as `smahto-amd`, run `gh repo create hip_mastery --public --source=. --remote=origin --push` to create and push in one step.
+## Git / GitHub status
+- **Public repo live**: `git@github.com:smahto957/hip_mastery.git` (account `smahto957`, confirmed correct, don't revert). Remote uses SSH.
+- **One commit pushed so far** (`59a4ad2`, Phase 1-6 initial commit). Everything since — histo_bench fixes, PLAN.md checkboxes (atomics, ex1_latency, ex2_occupancy), `latency_bench.cpp`, `occupancy_bench.cpp`, `.gitignore` updates — is **uncommitted, working-tree only**. Next session should commit+push this once `ex3_vadd` is done (or sooner, if asked) — always ask before pushing, per established pattern.
+- Current untracked/modified state: `M .gitignore`, `M HANDOFF.md`, `M PLAN.md`, `M histo_bench.cpp`, `?? latency_bench.cpp`, `?? occupancy_bench.cpp`. `.gitignore` now also covers `occupancy_bench` (binary) and the `--save-temps` intermediate files (`*-hip-amdgcn-amd-amdhsa*`, `*-host-x86_64-unknown-linux-gnu*`) that `occupancy_bench.cpp`'s build produced (`.bc`/`.hipi`/`.s`/`.out`/`.hipfb` files) — those were untracked clutter from the `-Rpass-analysis`/`--save-temps` cross-check, now ignored, safe to leave on disk or delete.
 
 ## Collaboration pattern established (don't deviate)
 - User writes all implementation code themselves. My role: skeletons with TODOs, then review/debug/explain, verify claims (build+run) rather than assume.
-- For an unfamiliar concept, give a plain-language primer before scaffolding code.
-- For system-level or publicly-visible actions (shared box, public repo), always flag risk/blast-radius and ask before proceeding — this is exactly what happened with the GitHub repo (confirmed via AskUserQuestion before any redaction/git work started).
-- Update `PLAN.md` checkboxes with results inline only when explicitly asked/confirmed.
+- When scaffolding, write separate functions per experiment/concern (e.g. `checkCorrectness`, `sweepOccupancyByBlockSize`, `probeLaunchBounds`), `main()` just sequences calls — established explicitly this session, matches the pre-existing `histo_bench.cpp`/`latency_bench.cpp` shape.
+- For an intentional-error probe (e.g. launching past `maxThreadsPerBlock`, or past a kernel's `__launch_bounds__`), do NOT use the abort-on-error `HIP_CHECK` macro — call `hipGetLastError()` directly, print it, let the program continue. `HIP_CHECK` is for fatal setup errors elsewhere, not for a probe whose whole point is to observe the failure.
+- When scaffolding diverges from a reference file's approach (e.g. dropping CLI args in favor of internal sweeps), flag the divergence and reasoning up front, don't just silently do it differently.
+- Verify bugs/claims with actual build+run output and arithmetic, not just a code-read guess — this session's clearest example: confirmed `ex1_latency`'s flat LDS sweep wasn't a bug by building a throwaway oversubscribed-grid test, rather than assuming.
+- When reconciling two different measurements of the same thing (e.g. compiler `-Rpass-analysis` occupancy vs. `hipOccupancyMaxActiveBlocksPerMultiprocessor`'s fraction), derive the unit conversion from the user's *own* already-measured numbers rather than asserting external spec values with unverified confidence — flag uncertainty honestly when a claim (e.g. "max resident workgroups/CU = 32") isn't independently confirmed from docs.
+- Update `PLAN.md` checkboxes with results inline only when explicitly asked/confirmed (happened this session for `ex1_latency` and `ex2_occupancy`).
+- For system-level or publicly-visible actions (shared box, public repo, git push), always flag risk/blast-radius and ask before proceeding.
 
 ## Environment
 - GPU: AMD Instinct MI210, `gfx90a:sramecc+:xnack-`, 68.7GB VRAM. `GPU_ARCH=gfx90a` in `~/.bashrc`.
-- Shared machine — don't touch other users' `/tmp`/`/var/tmp` artifacts.
+- Shared machine — don't touch other users' `/tmp`/`/var/tmp` artifacts. (This session: created and then deleted a throwaway `/tmp/lds_occupancy_check.cpp` test — cleaned up immediately after use, good practice to keep doing.)
 - Repos as siblings: `../amd-rocm-optimization-guide`, `../rocm-examples`, `../MLSE.LIB.Git.Training-master`, `../mergesort`.
-- Build pattern: `hipcc --offload-arch=$GPU_ARCH -O3 <file>.cpp -o <name> && ./<name>` (add `-lrocblas` for rocBLAS files).
+- Build pattern: `hipcc --offload-arch=$GPU_ARCH -O3 <file>.cpp -o <name> && ./<name>` (add `-lrocblas` for rocBLAS files). For register-count/occupancy cross-checks: `hipcc --offload-arch=$GPU_ARCH -O3 --save-temps <file>.cpp -o <name>` (drops `.s`/`.bc`/etc per-kernel) and/or `-Rpass-analysis=kernel-resource-usage` (prints VGPR/SGPR/LDS/Occupancy remarks straight to stderr at compile time, no extra files).
+- Known gfx90a (MI210) numbers, now cross-validated two ways this session: `maxThreadsPerMultiProcessor=2048` → 32 wavefronts/CU (2048/64) → 8 waves/SIMD (32/4 SIMDs-per-CU) — matches the compiler's `-Rpass-analysis` occupancy remark exactly. Also: 104 CUs × 1.7GHz × 4 SIMD/CU × 16 lanes/SIMD × 2 FLOPs/FMA = 22.6 TFLOPS, matching Phase 5's already-established FP32 vector peak — nice cross-check that the CU/SIMD/wavefront execution model reasoning is self-consistent with earlier roofline work.
 - `rocprofv3` writes `rocpd_*` sqlite dbs; query via Python's `sqlite3` module (no CLI tool on this box). `--sys-trace` needs `--` before the binary; add `-f pftrace` for Perfetto format.
-- `git config --global user.name`/`user.email` on this box are the user's real AMD identity (Sujit Kumar Mahto / SujitKumar.Mahto@amd.com) — fine for commits, but the GitHub account for the public repo is the separate `smahto-amd` account, not tied to this git config.
+- `git config --global user.name`/`user.email` on this box are the user's real AMD identity (Sujit Kumar Mahto), fine for commit authorship; GitHub account for the public repo is the separate `smahto957` account via SSH remote.
 
 ## Files
-- `/home/AMD/smahto/hip_mastery/PLAN.md` — full curriculum. Phases 1-5 done, Phases 6-10 added, Phase 6 in progress.
-- `histo_bench.cpp` — Phase 6, scaffolded with TODOs, not yet implemented by user.
+- `/home/AMD/smahto/hip_mastery/PLAN.md` — full curriculum. Phases 1-5 done, Phase 6 atomics+ex1_latency+ex2_occupancy done, ex3_vadd not started, Phases 7-10 not started.
+- `histo_bench.cpp` — Phase 6 atomics, done and reviewed.
+- `latency_bench.cpp` — Phase 6 `ex1_latency`, done and reviewed.
+- `occupancy_bench.cpp` — Phase 6 `ex2_occupancy`, done and reviewed.
 - `vec_add.cpp`, `reduction.cpp`, `transpose.cpp`, `streams.cpp`, `streams_graph.cpp`, `mfma_basic.cpp`, `rocblas_gemm_bench.cpp`, `rocblas_gemm_bench_sweep.cpp`, `device_query.cpp` — Phases 1-5, done.
 - This file (`HANDOFF.md`) — one-time bridge, not part of the permanent plan.

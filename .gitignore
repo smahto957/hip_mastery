@@ -10,9 +10,13 @@ transpose
 vec_add
 vec_Add_asm
 histo_bench
+latency_bench
+occupancy_bench
 
 *.o
 *.o.0.*
+*-hip-amdgcn-amd-amdhsa*
+*-host-x86_64-unknown-linux-gnu*
 
 .rocprofv3/
 ctr2-alola-login-03.adc.amd.com/
